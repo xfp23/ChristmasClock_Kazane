@@ -2425,7 +2425,8 @@ static bool IsWakeInput(UI_Event e)
 
 static void HandleEvent(UI_Event e, uint32_t now)
 {
-    if (e != UI_EVENT_NONE)
+    if ((e != UI_EVENT_NONE) &&
+        ((e != UI_EVENT_SHAKE) || (UI_Flash.shake_snow_enabled != 0U)))
     {
         s_last_activity = now;
     }
@@ -2574,6 +2575,7 @@ void UI_App_Task(void)
         {
             s_wake_grace_active = false;
             WakeDisplay(now);
+            e = UI_EVENT_NONE;
         }
         else
         {
