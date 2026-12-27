@@ -7,6 +7,7 @@
 Objects/
 Listings/
 Output/
+Release/
 *.axf
 *.elf
 *.hex
