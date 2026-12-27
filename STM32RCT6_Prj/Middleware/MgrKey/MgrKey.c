@@ -26,10 +26,10 @@ void MgrKey_Init(void)
 {
 
     Microkey_Conf_t encm_conf = {
-        .deboun_tick = 5,
+        .deboun_tick = 0,
         .freq_hz = 1000,
         .hold_long_tick = 500,
-        .hold_short_tick = 100,
+        .hold_short_tick = 1,
         .short_callback = encs_short_cb,
         .long_callback = encs_long_cb,
     };
@@ -38,12 +38,12 @@ void MgrKey_Init(void)
 
 void MgrKey_TimerHandler(void)
 {
-    if(ENCODER_S_READ() == ON)
-    {
-        Microkey_Clear(MgrKey_Encmid);
-    } else {
-        Microkey_Set(MgrKey_Encmid);
-    }
+    // if(ENCODER_S_READ() == ON)
+    // {
+    //     Microkey_Clear(MgrKey_Encmid);
+    // } else {
+    //     Microkey_Set(MgrKey_Encmid);
+    // }
 
     Microkey_Timerhandler(MgrKey_Encmid);
 }

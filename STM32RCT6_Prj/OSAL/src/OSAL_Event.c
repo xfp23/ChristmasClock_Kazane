@@ -24,20 +24,31 @@ void OSAL_Event_Sleep(void *param)
     Bsp_Pwm_Stop(0, 1);
     OLED_Clear();
     OLED_DisPlay_Off();
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+    GPIO_InitStruct.Pin = ENCODER_S_Pin;
+    GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(ENCODER_S_GPIO_Port, &GPIO_InitStruct);
 
-    HAL_NVIC_EnableIRQ(EXTI3_IRQn);
+    // HAL_NVIC_EnableIRQ(EXTI3_IRQn);
     HAL_NVIC_DisableIRQ(EXTI0_IRQn);
 
-    __HAL_RCC_PWR_CLK_ENABLE();
-    HAL_SuspendTick();                    // 否则 SysTick 1ms 就把它唤醒
-    __HAL_GPIO_EXTI_CLEAR_IT(ENCODER_S_Pin); // 清掉旧的挂起标志
-    __HAL_GPIO_EXTI_CLEAR_IT(SHOCK_Pin); // 清掉旧的挂起标志
+   __HAL_RCC_PWR_CLK_ENABLE();
+   HAL_SuspendTick();                       // 否则 SysTick 1ms 就把它唤醒
+   __HAL_GPIO_EXTI_CLEAR_IT(ENCODER_S_Pin); // 清掉旧的挂起标志
+   __HAL_GPIO_EXTI_CLEAR_IT(SHOCK_Pin);     // 清掉旧的挂起标志
 
-    HAL_PWR_EnterSTOPMode(PWR_LOWPOWERREGULATOR_ON, PWR_STOPENTRY_WFI);
-    // 唤醒后从这里继续
-    SystemClock_Config(); // 恢复 HSE + PLL
-//		__HAL_RCC_PWR_CLK_DISABLE();
-    HAL_ResumeTick();
+   HAL_PWR_EnterSTOPMode(PWR_LOWPOWERREGULATOR_ON, PWR_STOPENTRY_WFI);
+   // 唤醒后从这里继续
+   SystemClock_Config(); // 恢复 HSE + PLL
+                         //		__HAL_RCC_PWR_CLK_DISABLE();
+   HAL_ResumeTick();
+
+//    GPIO_InitTypeDef GPIO_InitStruct = {0};
+    GPIO_InitStruct.Pin = ENCODER_S_Pin;
+    GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING_FALLING;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(ENCODER_S_GPIO_Port, &GPIO_InitStruct);
 }
 
 void OSAL_Event_ChangeFlash(void *param)
@@ -51,10 +62,15 @@ void OSAL_Event_PowerOn(void *param)
 {
     (void)param;
     Bsp_Adc_Start(0);
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+    GPIO_InitStruct.Pin = ENCODER_S_Pin;
+    GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING_FALLING;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(ENCODER_S_GPIO_Port, &GPIO_InitStruct);
     //    OLED_Init();
     //    OLED_ColorTurn(0);   // 0正常显示，1 反色显示
     //    OLED_DisplayTurn(0); // 0正常显示 1 屏幕翻转显示
-    HAL_NVIC_DisableIRQ(EXTI3_IRQn);
+    // HAL_NVIC_DisableIRQ(EXTI3_IRQn);
     HAL_NVIC_EnableIRQ(EXTI0_IRQn);
     OLED_DisPlay_On();
     MicroOS_ResumeTask(OSAL_TASK_MIDDLEWARE);

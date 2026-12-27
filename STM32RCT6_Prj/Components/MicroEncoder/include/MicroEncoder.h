@@ -17,7 +17,7 @@ extern MicroEncoder_Status_t MicroEncoder_Init(MicroEncoder_Obj_t *Obj, const Mi
 extern  MicroEncoder_Status_t MicroEncoder_Reset(MicroEncoder_Handle_t Handle);
 
 extern void MicroEncoder_TickHandler(MicroEncoder_Handle_t Handle);
-
+	
 extern void MicroEncoder_TimerHandler(MicroEncoder_Handle_t Handle);
 
 #ifdef __cplusplus

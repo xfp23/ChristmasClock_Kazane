@@ -24,7 +24,8 @@ typedef enum
 {
     UI_BEEP_SILENT = 0,
     UI_BEEP_ALARM = 1,
-    UI_BEEP_TIMER_DONE = 2
+    UI_BEEP_TIMER_DONE = 2,
+    UI_BEEP_CHIME = 3
 } UI_BuzzerMode;
 typedef enum
 {
@@ -45,7 +46,7 @@ typedef struct
 } UI_Alarm;
 typedef struct
 {
-    volatile uint16_t screen_off_seconds; /* 0=always on; otherwise seconds */
+    volatile uint16_t screen_off_seconds; /* 30, 60, 300, 600, 1200, or 1800 seconds */
     volatile uint8_t key_beep_enabled; /* 0=off, 1=on */
     volatile uint8_t shake_snow_enabled; /* 0=off, 1=on */
     volatile uint8_t hour_24_mode; /* 0=12-hour, 1=24-hour */

@@ -48,7 +48,8 @@ typedef enum
     RUN_IDLE = 0,
     RUN_READY,
     RUN_RUNNING,
-    RUN_PAUSED
+    RUN_PAUSED,
+    RUN_RESET
 } RunState;
 typedef enum
 {
@@ -121,6 +122,8 @@ typedef struct
 
 #define MENU_COUNT 8U
 #define SETTINGS_COUNT 11U
+#define UI_WAKE_GRACE_MS 10000UL
+#define UI_CHIME_FLASH_MS 100UL
 #define STOPWATCH_MAX_MS 359999990UL /* 99:59:59.99 */
 #define BIG_FONT u8g2_font_logisoso32_tf
 #define MID_FONT u8g2_font_logisoso16_tf
@@ -164,9 +167,11 @@ static const char *const k_on_off[2] = {"\xE5\x85\xB3\xE9\x97\xAD", "\xE5\xBC\x8
 static const char *const k_on_off_en[2] = {"Off", "On"};
 static const char *const k_hour_mode[2] = {"12" "\xE5\xB0\x8F\xE6\x97\xB6\xE5\x88\xB6", "24" "\xE5\xB0\x8F\xE6\x97\xB6\xE5\x88\xB6"};
 static const char *const k_hour_mode_en[2] = {"12 hour", "24 hour"};
-static const char *const k_screen_off[4] = {"10" "\xE7\xA7\x92", "30" "\xE7\xA7\x92", "60" "\xE7\xA7\x92", "\xE5\xB8\xB8\xE4\xBA\xAE"};
-static const char *const k_screen_off_en[4] = {"10 sec", "30 sec", "60 sec", "Always on"};
-static const uint16_t k_screen_off_s[4] = {10U, 30U, 60U, 0U};
+static const char *const k_screen_off[6] = {
+    "30" "\xE7\xA7\x92", "1" "\xE5\x88\x86\xE9\x92\x9F", "5" "\xE5\x88\x86\xE9\x92\x9F",
+    "10" "\xE5\x88\x86\xE9\x92\x9F", "20" "\xE5\x88\x86\xE9\x92\x9F", "30" "\xE5\x88\x86\xE9\x92\x9F"};
+static const char *const k_screen_off_en[6] = {"30 sec", "1 min", "5 min", "10 min", "20 min", "30 min"};
+static const uint16_t k_screen_off_s[6] = {30U, 60U, 300U, 600U, 1200U, 1800U};
 static const char *const k_repeat[3] = {"\xE5\x8D\x95\xE6\xAC\xA1", "\xE6\xAF\x8F\xE5\xA4\xA9", "\xE5\xB7\xA5\xE4\xBD\x9C\xE6\x97\xA5"};
 static const char *const k_repeat_en[3] = {"Once", "Daily", "Weekdays"};
 static const uint8_t k_days_in_month[13] = {0U, 31U, 29U, 31U, 30U, 31U, 30U, 31U, 31U, 30U, 31U, 30U, 31U};
@@ -325,13 +330,18 @@ static bool s_dirty;
 static uint32_t s_last_frame;
 static uint32_t s_last_activity;
 static uint32_t s_boot_start;
+static bool s_wake_grace_active;
+static uint32_t s_wake_grace_start;
 
 static uint8_t s_menu_sel, s_timer_sel, s_alarm_sel, s_settings_sel, s_value_sel;
 static uint8_t s_power_sel;
 static bool s_flashlight_on;
 static bool s_notification_active;
 static bool s_notification_flash;
+static bool s_chime_fired;
+static bool s_chime_flash;
 static uint32_t s_notification_flash_start;
+static uint32_t s_chime_flash_start;
 static uint8_t s_edit_field;
 static uint16_t s_edit_val;
 
@@ -463,6 +473,11 @@ static void GoTo(Screen next)
     s_dirty = true;
 }
 
+static bool TimerIsActive(void)
+{
+    return (s_timer.state == RUN_RUNNING) || (s_timer.state == RUN_PAUSED);
+}
+
 static void RequestShutdown(void)
 {
     UI_Out.power_command = UI_POWER_COMMAND_SHUTDOWN;
@@ -471,6 +486,16 @@ static void RequestShutdown(void)
     s_shutdown = true;
     s_awake = false;
     s_screen = SCR_CLOCK;
+    s_dirty = false;
+    u8g2_SetPowerSave(s_display, 1U);
+}
+
+static void RequestIdleSleep(void)
+{
+    UI_Out.power_command = UI_POWER_COMMAND_SHUTDOWN;
+    UI_Out.led_state = 0U;
+    s_awake = false;
+    s_wake_grace_active = false;
     s_dirty = false;
     u8g2_SetPowerSave(s_display, 1U);
 }
@@ -484,6 +509,7 @@ static void ResetAppState(uint32_t now)
     s_last_frame = 0U;
     s_last_activity = now;
     s_boot_start = now;
+    s_wake_grace_active = false;
 
     s_menu_sel = 0U;
     s_timer_sel = 0U;
@@ -519,6 +545,8 @@ static void ResetAppState(uint32_t now)
     s_sw.lap_stored = 0U;
     s_sw.lap_view = 0U;
     s_flashlight_on = false;
+    s_chime_fired = false;
+    s_chime_flash = false;
 
     s_ring = RING_NONE;
     s_ring_start = 0U;
@@ -658,6 +686,33 @@ static void UpdateBackground(uint32_t now)
         if ((s_screen == SCR_CLOCK) && (s_last_frame == 0U))
         {
             s_dirty = true;
+        }
+    }
+}
+
+static void UpdateHourlyChime(uint32_t now)
+{
+    bool on_hour = (UI_In.rtc_minute == 0U) && (UI_In.rtc_second == 0U);
+
+    if (!on_hour)
+    {
+        s_chime_fired = false;
+        return;
+    }
+    if (s_chime_fired)
+    {
+        return;
+    }
+
+    s_chime_fired = true;
+    if ((UI_Flash.chime_enabled != 0U) && (s_ring == RING_NONE) &&
+        (UI_Out.buzzer == UI_BEEP_SILENT))
+    {
+        UI_Out.buzzer = UI_BEEP_CHIME;
+        if (UI_Flash.life_led_enabled != 0U)
+        {
+            s_chime_flash = true;
+            s_chime_flash_start = now;
         }
     }
 }
@@ -827,7 +882,7 @@ static void OnMenu(UI_Event e, uint32_t now)
         {
         case 0U:
             s_timer_sel = 0U;
-            GoTo((s_timer.state != RUN_IDLE) ? SCR_TIMER_RUN : SCR_TIMER_LIST);
+            GoTo(TimerIsActive() ? SCR_TIMER_RUN : SCR_TIMER_LIST);
             break;
         case 1U:
             GoTo(SCR_STOPWATCH);
@@ -1073,20 +1128,23 @@ static void OnTimerRun(UI_Event e, uint32_t now)
     switch (e)
     {
     case UI_EVENT_PRESS_LONG:
-        if (s_timer.state == RUN_PAUSED)
+        if (s_timer.state == RUN_RUNNING)
         {
-            s_timer.state = RUN_READY;
+            GoTo(SCR_MENU);
+        }
+        else if (s_timer.state == RUN_PAUSED)
+        {
+            s_timer.state = RUN_RESET;
             s_timer.remain_ms = s_timer.total_ms;
             s_timer.last_ms = now;
-        } /* 暂停时第一次返回：恢复到设定时长，仍留在倒计时页面 */
+        }
         else
         {
-            if (s_timer.state == RUN_READY)
-            {
-                s_timer.state = RUN_IDLE;
-            }
+            s_timer.state = RUN_IDLE;
+            s_timer.total_ms = 0U;
+            s_timer.remain_ms = 0U;
             GoTo(SCR_TIMER_LIST);
-        } /* 运行中的计时继续在后台运行 */
+        }
         break;
     case UI_EVENT_PRESS_SHORT:
         if (s_timer.state == RUN_RUNNING)
@@ -1608,7 +1666,7 @@ static uint8_t SettingValue(uint8_t item)
     switch (item)
     {
     case ST_SCREEN_OFF:
-        for (i = 0U; i < 4U; i++)
+        for (i = 0U; i < 6U; i++)
         {
             if (k_screen_off_s[i] == UI_Flash.screen_off_seconds)
             {
@@ -1635,13 +1693,13 @@ static uint8_t SettingValue(uint8_t item)
     }
 }
 
-static uint8_t SettingChoiceCount(uint8_t item) { return (item == ST_SCREEN_OFF) ? 4U : 2U; }
+static uint8_t SettingChoiceCount(uint8_t item) { return (item == ST_SCREEN_OFF) ? 6U : 2U; }
 
 static const char *SettingLabel(uint8_t item, uint8_t value)
 {
     if (item == ST_SCREEN_OFF)
     {
-        return IsEnglish() ? k_screen_off_en[value & 3U] : k_screen_off[value & 3U];
+        return IsEnglish() ? k_screen_off_en[value % 6U] : k_screen_off[value % 6U];
     }
     if (item == ST_24H)
     {
@@ -1663,7 +1721,7 @@ static void SettingApply(uint8_t item, uint8_t v)
     switch (item)
     {
     case ST_SCREEN_OFF:
-        UI_Flash.screen_off_seconds = k_screen_off_s[v & 3U];
+        UI_Flash.screen_off_seconds = k_screen_off_s[v % 6U];
         break;
     case ST_KEY_BEEP:
         UI_Flash.key_beep_enabled = v;
@@ -2132,12 +2190,17 @@ void UI_App_Init(u8g2_t *display)
     {
         UI_Flash.alarms[i] = s_alarm[i];
     }
-    UI_Flash.screen_off_seconds = (UI_Flash.screen_off_seconds == 0U ||
-                                   UI_Flash.screen_off_seconds == 10U ||
-                                   UI_Flash.screen_off_seconds == 30U ||
-                                   UI_Flash.screen_off_seconds == 60U)
-                                      ? UI_Flash.screen_off_seconds
-                                      : 30U;
+    for (i = 0U; i < 6U; i++)
+    {
+        if (UI_Flash.screen_off_seconds == k_screen_off_s[i])
+        {
+            break;
+        }
+    }
+    if (i == 6U)
+    {
+        UI_Flash.screen_off_seconds = 30U;
+    }
     UI_Flash.key_beep_enabled = (UI_Flash.key_beep_enabled != 0U);
     UI_Flash.shake_snow_enabled = (UI_Flash.shake_snow_enabled != 0U);
     UI_Flash.hour_24_mode = (UI_Flash.hour_24_mode != 0U);
@@ -2166,6 +2229,8 @@ void UI_App_Init(u8g2_t *display)
     s_boot_start = 0U;
     UI_TickMs = 0U;
     s_last_activity = 0U;
+    s_wake_grace_active = false;
+    s_wake_grace_start = 0U;
     s_menu_sel = s_timer_sel = s_alarm_sel = s_settings_sel = 0U;
     s_timer.state = RUN_IDLE;
     s_timer.total_ms = 0U;
@@ -2179,9 +2244,12 @@ void UI_App_Init(u8g2_t *display)
     s_sw.lap_view = 0U;
     s_power_sel = 0U;
     s_flashlight_on = false;
+    s_chime_fired = false;
+    s_chime_flash = false;
     s_notification_active = false;
     s_notification_flash = false;
     s_notification_flash_start = 0U;
+    s_chime_flash_start = 0U;
     s_ring = RING_NONE;
     s_snow_until = 0U;
     s_toast[0] = '\0';
@@ -2217,8 +2285,6 @@ static void WakeDisplay(uint32_t now)
     }
     s_awake = true;
     s_shutdown = false;
-    s_screen = SCR_CLOCK;
-    s_boot_start = now;
     s_last_activity = now;
     s_dirty = true;
     UI_Out.power_command = UI_POWER_COMMAND_ON;
@@ -2236,8 +2302,12 @@ static void UpdateLed(uint32_t now)
         s_notification_flash = true;
     }
     s_notification_active = notification;
+    if (UI_Flash.life_led_enabled == 0U)
+    {
+        s_chime_flash = false;
+    }
 
-    if (!s_awake)
+    if (!s_awake && !s_flashlight_on)
     {
         UI_Out.led_state = 0U;
     }
@@ -2260,6 +2330,15 @@ static void UpdateLed(uint32_t now)
         {
             s_notification_flash = false;
             UI_Out.led_state = s_flashlight_on ? 1U : 0U;
+        }
+    }
+    else if (s_chime_flash)
+    {
+        elapsed = now - s_chime_flash_start;
+        UI_Out.led_state = (elapsed < UI_CHIME_FLASH_MS) ? 1U : 0U;
+        if (elapsed >= UI_CHIME_FLASH_MS)
+        {
+            s_chime_flash = false;
         }
     }
     else
@@ -2338,6 +2417,12 @@ static UI_Event PollInput(void)
     return e;
 }
 
+static bool IsWakeInput(UI_Event e)
+{
+    return (e == UI_EVENT_ROTATE_CW) || (e == UI_EVENT_ROTATE_CCW) ||
+           (e == UI_EVENT_PRESS_SHORT) || (e == UI_EVENT_LAP);
+}
+
 static void HandleEvent(UI_Event e, uint32_t now)
 {
     if (e != UI_EVENT_NONE)
@@ -2365,20 +2450,20 @@ static void UpdateIdleTimeout(uint32_t now)
 {
     uint32_t timeout_ms = (uint32_t)UI_Flash.screen_off_seconds * 1000UL;
 
-    if (!s_awake || (s_ring != RING_NONE) || (timeout_ms == 0U) ||
+    if (!s_awake || (s_ring != RING_NONE) || TimerIsActive() ||
+        s_flashlight_on || (timeout_ms == 0U) ||
         ((uint32_t)(now - s_last_activity) < timeout_ms))
     {
         return;
     }
 
-    if (s_screen != SCR_CLOCK)
+    if (s_screen == SCR_MENU)
     {
-        GoTo(SCR_CLOCK);
-        s_last_activity = now;
-        return;
+        s_screen = SCR_CLOCK;
+        s_dirty = true;
     }
 
-    RequestShutdown();
+    RequestIdleSleep();
 }
 
 static void DrawSnow(u8g2_t *u, uint32_t now)
@@ -2475,17 +2560,33 @@ void UI_App_Task(void)
     {
         if (UI_In.alarm_triggered != 0U)
         {
+            s_wake_grace_active = false;
             WakeDisplay(now);
             e = UI_EVENT_NONE;
         }
-        else if (e != UI_EVENT_PRESS_LONG)
+        else if (e == UI_EVENT_PRESS_LONG)
         {
-            return;
+            s_wake_grace_active = false;
+            e = UI_EVENT_NONE;
+            WakeDisplay(now);
+        }
+        else if (!s_shutdown && IsWakeInput(e))
+        {
+            s_wake_grace_active = false;
+            WakeDisplay(now);
         }
         else
         {
-            WakeDisplay(now);
-            e = UI_EVENT_NONE;
+            if (!s_wake_grace_active)
+            {
+                s_wake_grace_active = true;
+                s_wake_grace_start = now;
+            }
+            else if ((uint32_t)(now - s_wake_grace_start) >= UI_WAKE_GRACE_MS)
+            {
+                RequestIdleSleep();
+            }
+            return;
         }
     }
 
@@ -2519,6 +2620,10 @@ void UI_App_Task(void)
     if ((uint32_t)(now - s_boot_start) >= UI_BOOT_MS)
     {
         UpdateIdleTimeout(now);
+    }
+    if (s_awake)
+    {
+        UpdateHourlyChime(now);
     }
     UpdateLed(now);
     UI_DBG(4U);

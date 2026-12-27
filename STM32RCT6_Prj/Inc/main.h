@@ -34,11 +34,12 @@ extern "C" {
 #include "Middleware.h"
 #include "OSAL.h"
 #include "Bsp.h"
+// #include "gpio.h"
 /* USER CODE END Includes */
 
 /* Exported types ------------------------------------------------------------*/
 /* USER CODE BEGIN ET */
-#define SOFTERWARE_VERSION "V1.3"
+#define SOFTERWARE_VERSION "V2.0"
 #define HARDWARE_VERSION "V0.3"
 /* USER CODE END ET */
 

@@ -176,6 +176,11 @@ void UserApp_TimerHandler(void)
     {
         MicroBuzzer_SetAction(MgrBuzzer_buz0, 100, 100, 2);
     }
+    else if (UI_Out.buzzer == UI_BEEP_CHIME && !MicroBuzzer_IsBusy(MgrBuzzer_buz0))
+    {
+        MicroBuzzer_SetAction(MgrBuzzer_buz0, 100, 0, 1);
+        UI_Out.buzzer = UI_BEEP_SILENT;
+    }
 
     if (UI_Out.power_command == UI_POWER_COMMAND_SHUTDOWN) // 关机
     {
